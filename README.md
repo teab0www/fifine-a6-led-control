@@ -2,6 +2,17 @@
 
 Turn off the always-on RGB lighting of the **Fifine A6 / A6T / A6V** USB microphone while keeping the mic working. On macOS it's a small script you run from an **Apple Shortcut** (or a keyboard shortcut). Nothing runs in the background.
 
+## Daily use (after setup)
+
+1. **Plug in the mic.** The LEDs are on.
+2. **Press the mute button on the mic.** The LEDs turn off and the mic is muted for now.
+3. **Run the "Fifine LEDs Off" shortcut** (from the Shortcuts app, the menu bar, Spotlight, or your keyboard shortcut).
+4. A notification says *"Mic unmuted, LEDs stay off"*. **The mic is live and the LEDs stay off.**
+
+The LEDs stay off until you press the mute button again or unplug the mic. Then just repeat steps 2–3.
+
+> Order matters: press the button **first**, then run the shortcut. Running the shortcut alone does nothing to the LEDs. See [How it works](#how-it-works) and [Findings](#findings-and-dead-ends) for why.
+
 ## Why
 
 The Fifine A6 series has built-in RGB lighting that you can't switch off. Fifine's own documentation says the A6T's light mode "cannot be changed by any button on the mic or any app on the computer". The only way to make the lights go dark is the **mute button**, but that also mutes the mic.
