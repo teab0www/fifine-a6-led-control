@@ -1,23 +1,29 @@
 # Fifine A6 (A6V A6T) LED control
 
-Turn off the always-on RGB lighting of the **Fifine A6 / A6T / A6V** USB microphone while keeping the mic working. Tested on macOS.
+Turn off the always-on RGB lighting of the **Fifine A6 / A6T / A6V** USB microphone while keeping the mic working. On macOS it's a small script you run from an **Apple Shortcut** (or a keyboard shortcut). Nothing runs in the background.
 
 ## Why
 
-The Fifine A6 series has built-in RGB lighting that you can't switch off. The only way to make the lights go dark is to press the **mute button**, but that also mutes the mic. Fifine's software doesn't offer an "LEDs off" option.
+The Fifine A6 series has built-in RGB lighting that you can't switch off. Fifine's own documentation says the A6T's light mode "cannot be changed by any button on the mic or any app on the computer". The only way to make the lights go dark is the **mute button**, but that also mutes the mic.
 
 ## How it works
 
-The mute state can also be changed **over USB**, and the firmware doesn't touch the LEDs when the mute state changes that way. So the trick is:
+The mic has two states that the button always changes together:
+
+| | Mic | LEDs |
+|---|---|---|
+| Button: unmuted | live | **on** |
+| Button: muted | muted | off |
+| **Button mute + USB unmute** | **live** | **off** |
+
+The mute state can also be changed **over USB**, and the firmware doesn't touch the LEDs when it changes that way. So:
 
 1. Press the physical **mute button**. The LEDs turn off and the mic is muted.
 2. Send the **"unmute" command over USB**. The mic is live again and the LEDs **stay off**.
 
-**In plain words:** the mic's state has two separate parts, the **mute** and the **LEDs**. The physical button changes both at once: mute means LEDs off, unmute means LEDs on. The USB command changes **only the mute**. So you press the button to get "muted + LEDs off", and the USB command flips just the mute back. The result is a state the button alone can never give you: **unmuted + LEDs off**.
+Nothing is reprogrammed on the mic and nothing is permanent. The LEDs stay off until you press the button again or unplug the mic.
 
-In practice, the mute button becomes an "LEDs off" button right after you plug in the mic. Nothing is reprogrammed on the mic itself, and nothing is permanent. Once the 2-minute window is over, the button works as a normal mute button again, but pressing it brings the LEDs back. Unplugging resets everything to the factory behavior.
-
-The command is a standard HID `SET_REPORT` (Output report, ID 0) sent to interface 3 of the device:
+The command is a standard HID `SET_REPORT` (Output report, ID 0) sent to interface 3:
 
 ```python
 import usb.core
@@ -30,11 +36,11 @@ mic.ctrl_transfer(
 
 ### Credit
 
-All credit for the trick goes to YouTube user **@indipoint**, who posted this workaround and the USB command in a YouTube comment. Thank you for the hint! This repo only packages it and automates it for macOS.
+All credit for the trick goes to YouTube user **@indipoint**, who posted this workaround and the USB command in a YouTube comment. Thank you for the hint! This repo only packages it for macOS and documents what we found while trying to automate it.
 
-## macOS: automatic setup
+## macOS setup
 
-Requirements: [Homebrew](https://brew.sh) and Python 3 (the one from Homebrew or Xcode tools works).
+Requirements: [Homebrew](https://brew.sh) and Python 3.
 
 ```bash
 git clone https://github.com/teab0www/fifine-a6-led-control.git
@@ -45,36 +51,45 @@ cd fifine-a6-led-control
 The installer:
 - installs `libusb` with Homebrew,
 - copies the scripts to `~/.fifine-led/` with their own Python virtualenv (`pyusb`),
-- installs a LaunchAgent (`~/Library/LaunchAgents/com.fifine.led-off.plist`) that starts at login.
+- builds an Apple Shortcut called **"Fifine LEDs Off"** and opens it in the Shortcuts app. Click **Add Shortcut**.
 
-**Daily use:**
-1. Plug in the mic. You'll get a notification: *"Press the mute button to turn the RGB off."*
-2. Press the mute button within **2 minutes**.
-3. The LEDs go off and, within a second, the mic is unmuted. Done.
+One-time setup in the Shortcuts app:
+- **Shortcuts → Settings → Advanced → enable "Allow Running Scripts"**. This is needed for the shortcut's "Run Shell Script" action.
+- Optional: open the shortcut, click **ⓘ → Add Keyboard Shortcut**, and pick a key combination.
 
-During those 2 minutes the watcher sends "unmute" every second, which is what catches your button press. It doesn't need to detect the press itself. After that it stays idle, only checking every 2 seconds whether the mic was replugged. If you miss the window, just unplug and replug.
+**Use:** press the mic's mute button (LEDs off), then run **Fifine LEDs Off**. A notification confirms "Mic unmuted, LEDs stay off". No admin rights (sudo) are needed.
 
-No admin rights (sudo) are needed. macOS lets user-space apps send this control transfer without detaching any driver.
-
-**Manual one-shot** (without the automation): press mute, then run
+From Terminal instead:
 
 ```bash
 ~/.fifine-led/venv/bin/python ~/.fifine-led/unmute.py
 ```
 
-**Logs:** `~/.fifine-led/watch.log`
+**Uninstall:** run `./macos/uninstall.sh`, then delete the shortcut in the Shortcuts app.
 
-**Uninstall:**
+## Findings and dead ends
 
-```bash
-./macos/uninstall.sh
-```
+I tried to make this fully automatic. Here's what I found, so nobody has to repeat it.
 
-### Limitations
+### The mute button does not signal the computer
 
-- You still have to press the button once per plug-in. It's the only thing that turns the LEDs off.
-- During the 2-minute window you can't keep the mic muted, because the watcher unmutes it again.
-- After the window, the mute button works normally, but muting and unmuting with the button turns the LEDs back on. Replug to do the trick again.
+Pressing the mute button sends **nothing** to the host. It's handled entirely inside the mic.
+- **HID (interface 2):** I listened to it while pressing the button and got no input reports. Its report descriptor (`05 0c 09 01 a1 01 … 09 e9 09 ea 09 b5 09 b6 09 e2 09 b3 09 cd 09 b7 … c0`) is a 1-byte Consumer Control report: Volume +/−, Next/Prev, Mute, Fast Forward, Play/Pause, Stop. The physical mic-mute button doesn't use it.
+- **USB Audio:** the audio control interface has **no interrupt endpoint**, so the mic has no channel to tell the host that its Mute control changed. Reading the Mute control (feature unit 5, `GET_CUR`) from user space on macOS returns "access denied", since the audio driver owns it. Even if it worked, it would only be polling.
+
+**Consequence:** a script can't wait for the button press and react to it. It can only send the unmute command blindly, either on a timer or when you trigger it.
+
+### No "RGB off" command is known
+
+The only known vendor command is the unmute above (`a5 5a 8e …`). No published command controls the LEDs directly, and Fifine documents none. Finding one would mean sending unknown values in the same command format and watching the lights. I didn't do that: unknown commands could trigger a factory reset or a firmware-update mode and brick the mic. If you sniff the USB traffic of an official Fifine app that controls the RGB on a related model, please open an issue.
+
+### Approaches tried and dropped
+
+- **Background watcher with a 2-minute window:** a LaunchAgent polled for the mic. On plug-in it sent "unmute" every second for 2 minutes to catch the button press. It worked, but it's a process running all the time just to poll.
+- **Always-on mode:** sending "unmute" every 0.5 s for as long as the mic is plugged in turns the button into a pure LED on/off switch. The trade-off is that the button can never mute the mic. It also means constant pinging, so I rejected it as not a proper solution.
+- **Sending a command at plug-in only:** it doesn't work, because the LEDs only go off on a physical button press, which has to happen first. The unmute command alone doesn't change the LEDs.
+
+So the manual trigger (Apple Shortcut or keyboard shortcut) is the cleanest option: one command, sent only when you ask for it.
 
 ## Windows: possible direction (untested)
 
@@ -91,7 +106,7 @@ Nothing here is tested on Windows. Pull requests are welcome. Some leads:
   ```
   If the write fails or is ignored, the report length may need to match the HID descriptor, so try different padding lengths. Using `HidD_SetOutputReport` directly is another option.
 - **Fallback:** use [Zadig](https://zadig.akeo.ie/) to put the WinUSB driver on *interface 3 only* (never the audio interfaces 0 and 1), then use the same `pyusb` code as on macOS.
-- **Automation:** port `watch.py` (polling every 2 s plus the 2-minute unmute window) and start it at logon with Task Scheduler using `pythonw.exe`. Alternatively, trigger it from a Task Scheduler event on device connect (`Microsoft-Windows-Kernel-PnP/Configuration`, event ID 400).
+- **Trigger:** a desktop shortcut or a hotkey (for example AutoHotkey) that runs the script with `pythonw.exe`, the equivalent of the Apple Shortcut.
 
 Linux should work like macOS with `pyusb`, but you'll likely need a udev rule for access and to detach the `usbhid` driver from interface 3.
 
@@ -102,11 +117,15 @@ Linux should work like macOS with `pyusb`, but you'll likely need a udev rule fo
 | Vendor ID | `0x3142` |
 | Product ID | `0xA601` |
 | USB name | `fifine Microphone` |
-| Interfaces | 0–1: USB Audio, 2: HID (media keys), 3: HID (control, no endpoints) |
+| Firmware | `bcdDevice 0x0100` |
+| Interface 0 | USB Audio control (feature unit 5, no endpoints) |
+| Interface 1 | USB Audio streaming (EP `0x82` in) |
+| Interface 2 | HID Consumer Control (EP `0x81` in, 1-byte report) |
+| Interface 3 | HID, no endpoints: receives the vendor command |
 
 ## Disclaimer
 
-Not affiliated with Fifine. It sends an undocumented vendor command to your device, so use it at your own risk. It worked fine on an A6 (firmware `bcdDevice 0x0100`) on macOS.
+Not affiliated with Fifine. It sends an undocumented vendor command to your device, so use it at your own risk. It worked fine on an A6 on macOS.
 
 ## License
 

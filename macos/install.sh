@@ -1,11 +1,11 @@
 #!/bin/bash
-# Installs the Fifine A6 LED watcher as a macOS LaunchAgent (runs at login).
+# Installs the Fifine A6 unmute script and an Apple Shortcut that runs it.
+# Nothing runs in the background: you trigger it yourself after pressing mute.
 set -euo pipefail
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
 DEST="$HOME/.fifine-led"
-LABEL="com.fifine.led-off"
-PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+SHORTCUT_NAME="Fifine LEDs Off"
 
 if ! command -v brew >/dev/null; then
   echo "Homebrew is required: https://brew.sh" >&2
@@ -17,37 +17,26 @@ brew list libusb >/dev/null 2>&1 || brew install libusb
 
 echo "==> Copying scripts to $DEST"
 mkdir -p "$DEST"
-cp "$SRC/fifine.py" "$SRC/unmute.py" "$SRC/watch.py" "$DEST/"
+cp "$SRC/fifine.py" "$SRC/unmute.py" "$DEST/"
 
 echo "==> Creating Python environment"
 [ -x "$DEST/venv/bin/python" ] || python3 -m venv "$DEST/venv"
 "$DEST/venv/bin/pip" install -q --upgrade pyusb
 
-echo "==> Installing LaunchAgent"
-mkdir -p "$HOME/Library/LaunchAgents"
-cat > "$PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key><string>$LABEL</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>$DEST/venv/bin/python</string>
-        <string>$DEST/watch.py</string>
-    </array>
-    <key>WorkingDirectory</key><string>$DEST</string>
-    <key>RunAtLoad</key><true/>
-    <key>KeepAlive</key><true/>
-    <key>StandardOutPath</key><string>$DEST/watch.log</string>
-    <key>StandardErrorPath</key><string>$DEST/watch.log</string>
-</dict>
-</plist>
+echo "==> Building the Apple Shortcut"
+TMP="$(mktemp -d)"
+"$DEST/venv/bin/python" "$SRC/make_shortcut.py" "$DEST" "$TMP/unsigned.shortcut" >/dev/null
+shortcuts sign --mode anyone --input "$TMP/unsigned.shortcut" --output "$TMP/$SHORTCUT_NAME.shortcut" 2>/dev/null
+open "$TMP/$SHORTCUT_NAME.shortcut"
+
+cat <<EOF
+
+Done. The Shortcuts app opened: click "Add Shortcut".
+
+One-time setup in Shortcuts:
+  - Shortcuts > Settings > Advanced > enable "Allow Running Scripts"
+  - Optional: open the shortcut > (i) > Add Keyboard Shortcut
+
+Use: press the mic's mute button (LEDs off), then run "$SHORTCUT_NAME".
+Terminal alternative: $DEST/venv/bin/python $DEST/unmute.py
 EOF
-
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
-
-echo
-echo "Done. Plug in the mic (or replug it), then press its mute button within 2 minutes."
-echo "Log: $DEST/watch.log"
